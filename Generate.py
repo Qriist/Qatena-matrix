@@ -16,9 +16,18 @@ less auditable):
      contract) -> src/database.py's builder (the matrix tables) ->
      src/emitters.py (the realization walk -- the per-verb emitter
      modules in src/emitters/)
-  4) orchestrate the MCP calls (the mega database simulation) ... FUTURE
-     (src/orchestrators.py -- its own dedicated space; the dry-run
-     mechanism rides that surface when built)
+  4) orchestrate the MCP calls (the mega database simulation) ...
+     THROUGH the routing surface src/orchestrators.py (its own dedicated
+     space; the runner + the halving loop live in src/orchestrators/).
+
+THE DRY-RUN FLAG (`--dry-run`): the capacity-measurement walk -- phases
+3+4 run IN MEMORY (no simulation vambrace, no MCP calls): phase 3's
+battery emission is replaced by in-memory realization, phase 4's calls
+by in-memory token resolution; the corpus iterators execute LEGITIMATELY
+(real draws + real flips), the drawn content is discarded. EXHAUSTED is
+the EXPECTED signal (the capacity measurement), surfaced as the
+acquisition gauge at the end. The flag skips the emitters' walk and the
+phase-4 run entirely.
 
 Before the phases run, the main file clears the stale databases: check
 for and DELETE `matrix.db` + `matrix_vambrace.db` +
@@ -96,6 +105,9 @@ def main(argv=None):
     cap = CAP_DEFAULT
     if "--cap" in argv:
         cap = int(argv[argv.index("--cap") + 1])
+    # the dry-run flag: the capacity-measurement walk (phases 3+4 in
+    # memory; the iterators execute legitimately; the content discarded)
+    dry_run = "--dry-run" in argv
 
     clear_stale_dbs()
     sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -108,8 +120,8 @@ def main(argv=None):
     print("[generate] phase 2: import the corpus (seed", seed, ")")
     corpus_import.run(conn, seed)
     # (the corpus import consumes the seed; the database building and
-    # the template emitters do NOT; the MCP orchestration might when
-    # its phase lands)
+    # the template emitters do NOT; the MCP orchestration MIGHT -- it
+    # receives the seed from here like the cap)
 
     print("[generate] phase 3: the matrix tables + the templated emitters"
           " (cap", cap, ")")
@@ -118,9 +130,39 @@ def main(argv=None):
 
     definitions = permutation_defs.load_all()
     database.build_matrix(conn, definitions)
+
+    if dry_run:
+        # the dry run REPLACES phase 3's emission + phase 4's calls with
+        # the in-memory walk (the iterators execute legitimately; the
+        # content discarded; EXHAUSTED is the expected signal)
+        print("[generate] phase 3+4 (DRY RUN): the in-memory walk"
+              " -- the capacity measurement")
+        import orchestrators
+        orchestrators.dry_run(conn, seed, definitions)
+        conn.close()
+        print("[generate] done (dry run)")
+        return
+
     emitters.run(conn, definitions, cap)
-    # phase 4 (the MCP orchestration) appends here as its dedicated
-    # files land -- the order in this main file IS the execution order.
+
+    print("[generate] phase 4: the MCP orchestration (the simulation"
+          " vambrace; cap", cap, ")")
+    import orchestrators
+
+    def _reset_corpus():
+        """The halving loop's fresh-start callback: the corpus tables
+        return to their imported state (the used flags are within-run;
+        the designation rolls are seeded -- the re-import reproduces
+        them exactly). The phases compose through ARGUMENTS: the runner
+        receives this callback from the launcher, never imports phase 2.
+        """
+        conn.execute("DELETE FROM titles")
+        conn.execute("DELETE FROM bodies")
+        conn.commit()
+        corpus_import.import_corpus(conn, seed)
+
+    orchestrators.run_with_halving(conn, seed, definitions, cap,
+                                   _reset_corpus)
 
     conn.close()
     print("[generate] done")
