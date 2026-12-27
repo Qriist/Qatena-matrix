@@ -137,6 +137,16 @@ CREATE TABLE IF NOT EXISTS cells (
 
 
 # ---------------------------------------------------------------- the hash
+def build_database():
+    """Create/ensure matrix.db from the DDL; return the connection.
+    (The launcher deletes matrix.db at run start -- fresh-start
+    semantics; a direct call is idempotent, CREATE IF NOT EXISTS.)"""
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript(DDL)
+    conn.commit()
+    return conn
+
+
 def sha512(text):
     """The project's ONE hash: SHA512, full digest, NO truncation
     (adjudication #4). Case hashes, battery filenames, the mapping
