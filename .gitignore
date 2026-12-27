@@ -1,0 +1,9 @@
+# No database binaries committed (constraint 1: the DBs are script-built
+# from the committed sources -- the binaries are working artifacts)
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.pyc
