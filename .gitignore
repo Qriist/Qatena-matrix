@@ -4,6 +4,10 @@
 *.db-wal
 *.db-shm
 
+# the transient mapping dump (written only when the dump diff has
+# additions -- the operator copies it over the committed artifact)
+mapping_dump.jsonl
+
 # Python
 __pycache__/
 *.pyc
