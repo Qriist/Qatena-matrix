@@ -46,9 +46,12 @@ the halving trigger. Neither is a hard failure in its own mode.
 W3 (the collision policy) note: within a single run, drawn titles can
 never collide -- each pool's used-flags make every draw's content unique
 within its stratum, and the fallback chunks join via INSERT OR IGNORE
-(the dedupe culture). The runner still carries a duplicate_name retry as
-a safety net, but structurally the collisions the wrinkle feared cannot
-fire inside one fresh-start run.
+(the dedupe culture), so uniqueness is guaranteed by construction. A
+duplicate_name therefore cannot originate from the draws; if one ever
+reaches Qatena it means the TEMPLATING sent wrong content upstream (a
+mixed or wrong-stratum token) -- a generator flaw, not a draw collision.
+The runner treats duplicate_name as an immediate loud HALT on that basis
+(the run's output is untrustworthy), never a retry.
 """
 import re
 

@@ -22,11 +22,12 @@ loop. The mechanics:
     rule).
   - captures thread across steps (the emission-order principle holds
     structurally: the batteries' setup steps precede their references);
-    a duplicate_name ToolError retries with a re-draw of the step's
-    content tokens (the W3 safety net -- structurally the within-run
-    pools make collisions impossible, but the net is cheap); any other
-    tool error is logged + the battery skipped (the run continues; the
-    errors are counted and surfaced).
+    a duplicate_name ToolError HALTS the run loud (raise): the iterators
+    dedupe by construction, so a dupe reaching Qatena means the
+    templating sent wrong content -- a generator flaw upstream, the run's
+    output untrustworthy -- never a retry; any other tool error is logged
+    + the battery skipped (the run continues; the errors are counted and
+    surfaced).
   - EXHAUSTED (a corpus draw dry) stops the attempt and reports the
     position -- the halving loop's trigger.
 
@@ -61,29 +62,11 @@ SIM_DB = os.path.join(REPO, "matrix_vambrace.db")
 SIM_HISTORY = os.path.join(REPO, "matrix_vambrace.history.db")
 SIM_ARMORY = os.path.join(REPO, "sim_armory")
 
-# the duplicate_name retry budget (the W3 safety net)
-RETRY_MAX = 5
 
 # the commit cadence for the iterator flips (the within-run transaction
 # cadence -- the relative few transactions; per-battery is the honest
 # simple choice)
 COMMIT_EVERY_BATTERY = True
-
-
-def _tokens_in(value, out=None):
-    """Collect the content-token strings (TITLE/BODY) inside an args
-    structure (the duplicate_name retry re-draws exactly these)."""
-    out = out if out is not None else []
-    if isinstance(value, dict):
-        for v in value.values():
-            _tokens_in(v, out)
-    elif isinstance(value, list):
-        for v in value:
-            _tokens_in(v, out)
-    elif isinstance(value, str):
-        if value.startswith("{{TITLE:") or value.startswith("{{BODY"):
-            out.append(value)
-    return out
 
 
 def _fresh_sim():
@@ -160,7 +143,7 @@ def run(conn, seed, definitions, cap):
     result = {
         "exhausted": False, "position": None,
         "batteries": len(batteries), "steps_ok": 0, "steps_failed": 0,
-        "retries": 0, "batteries_failed": 0, "iterator_calls": None,
+        "batteries_failed": 0, "iterator_calls": None,
         "halvings": [],
     }
 
@@ -185,28 +168,33 @@ def run(conn, seed, definitions, cap):
                         "stratum": e.stratum,
                     }
                     break
-                # call (the duplicate_name retry re-draws the step's
-                # content tokens -- the W3 safety net)
-                payload = None
-                for attempt in range(RETRY_MAX + 1):
-                    try:
-                        payload = server.call(step["tool"], resolved)
-                        break
-                    except ToolError as e:
-                        if e.code != "duplicate_name" or attempt == RETRY_MAX:
-                            result["steps_failed"] += 1
-                            print("[runner] step failed (battery %d,"
-                                  " case %d, step %s, %s): %s"
-                                  % (bi, cid, step.get("step"),
-                                     step.get("tool"), e))
-                            break
-                        # re-draw the step's content tokens + retry
-                        result["retries"] += 1
-                        for tok in _tokens_in(args):
-                            memo.pop(tok, None)
-                        resolved = resolver.resolve(args, captures, memo)
-                if result["exhausted"]:
-                    break
+                # call -- a duplicate_name reaching Qatena means the
+                # templating sent wrong content (the iterators dedupe by
+                # construction), i.e. a generator flaw upstream: HALT loud
+                # (raise -- the run's output is untrustworthy), never
+                # retry. Any other tool error is logged + the battery
+                # skipped (the run continues).
+                try:
+                    payload = server.call(step["tool"], resolved)
+                except ToolError as e:
+                    if e.code == "duplicate_name":
+                        print("[runner] ############################################################")
+                        print("[runner] HALT -- duplicate_name on %s (battery"
+                              " %d, case %d, step %s): the iterators dedupe,"
+                              " so a dupe reaching Qatena means the"
+                              " templating sent wrong content -- a generator"
+                              " flaw upstream. Halting; the run's output is"
+                              " untrustworthy."
+                              % (step.get("tool"), bi, cid,
+                                 step.get("step")))
+                        print("[runner]"
+                              " ############################################################")
+                        raise
+                    result["steps_failed"] += 1
+                    print("[runner] step failed (battery %d, case %d,"
+                          " step %s, %s): %s"
+                          % (bi, cid, step.get("step"), step.get("tool"), e))
+                    payload = None
                 if payload is None:
                     # the step failed: its captures never land; skip the
                     # rest of the battery (a later reference would be
@@ -285,10 +273,9 @@ def run_with_halving(conn, seed, definitions, cap, reset_fn):
 
 def _surface(result):
     print("[runner] run summary: batteries %d (%d failed), steps ok %d"
-          " (failed %d; duplicate retries %d)"
+          " (failed %d)"
           % (result["batteries"], result["batteries_failed"],
-             result["steps_ok"], result["steps_failed"],
-             result["retries"]))
+             result["steps_ok"], result["steps_failed"]))
     calls = result["iterator_calls"]
     if calls:
         print("[runner] per-iterator call counts: title C=%d I=%d O=%d"
