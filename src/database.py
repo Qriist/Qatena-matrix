@@ -56,8 +56,9 @@ realization against a changed definition), a filename that is not its
 meta case's hash (a misfiled battery), or a meta def_hash that disagrees
 with the current definition source digest (content-addressed staleness --
 any definition edit invalidates every realization, forcing re-emission).
-A ZERO-BYTE file is a placeholder (the user's location specimen) --
-skipped and counted, never a failure.
+A ZERO-BYTE or malformed file in templates/ is an immediate noisy FAIL
+(user ruling 2026-12-28, item 01a2bd09): no silent skips, ever -- fail
+loud on any unexpected or malformed file.
 
 Fresh-start semantics: the launcher deletes matrix.db at run start; the
 batteries on disk (committed sources) are the persistent anchor, and the
@@ -294,9 +295,9 @@ def build_matrix(conn, definitions):
               " batteries must be re-emitted or retired")
 
     # -- the emitted derivation (the build-time projection)
-    emitted, skipped = derive_emitted(conn, definitions)
+    emitted = derive_emitted(conn, definitions)
     stats["emitted"] = emitted
-    stats["placeholders_skipped"] = skipped
+    
 
     # -- the report
     print("[database] matrix tables: %d cases, %d cells" % (stats["cases"],
@@ -354,8 +355,9 @@ def derive_emitted(conn, definitions):
     """Walk templates/ ; mark each matching case emitted=1. Fail loud on
     an unknown signature (stale realization), a filename that is not its
     meta case's hash (misfiled), or a def_hash that disagrees with the
-    owning definition's current source digest. Zero-byte files are
-    placeholders -- skipped and counted (the user's location specimen)."""
+    owning definition's current source digest. Zero-byte or malformed files
+    are an immediate noisy FAIL (no silent skips, ever -- user ruling
+    01a2bd09)."""
     sig_map = {}
     for sig, cid, tool in conn.execute(
             "SELECT c.signature, c.case_id, v.tool FROM cases c"
@@ -363,15 +365,16 @@ def derive_emitted(conn, definitions):
         sig_map[sig] = (cid, tool)
     defmod_for = {d.TOOL: d for d in definitions}
     emitted = 0
-    skipped = 0
     if os.path.isdir(BATTERY_DIR):
         for name in sorted(os.listdir(BATTERY_DIR)):
             if not name.endswith(".jsonl"):
                 continue
             path = os.path.join(BATTERY_DIR, name)
             if os.path.getsize(path) == 0:
-                skipped += 1
-                continue
+                raise ValueError(
+                    "zero-byte file in templates/: %s -- this is an unexpected"
+                    " artifact, not a placeholder to skip (user ruling 01a2bd09:"
+                    " no silent skips, ever)" % name)
             with open(path, encoding="utf-8") as f:
                 meta = json.loads(f.readline())
             if meta.get("meta") is not True or "case" not in meta:
@@ -395,9 +398,5 @@ def derive_emitted(conn, definitions):
             conn.execute("UPDATE cases SET emitted = 1 WHERE case_id = ?", (cid,))
             emitted += 1
     conn.commit()
-    if skipped:
-        print("[database] emitted derivation: %d batteries on disk;"
-              " %d placeholder(s) skipped (zero-byte)" % (emitted, skipped))
-    else:
-        print("[database] emitted derivation: %d batteries on disk" % emitted)
-    return emitted, skipped
+    print("[database] emitted derivation: %d batteries on disk" % emitted)
+    return emitted
