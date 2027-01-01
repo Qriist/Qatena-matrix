@@ -24,7 +24,7 @@ goto parse
 rem --- Optional pattern scan ---
 if "%SCAN%"=="1" (
     echo [checkpoint] running corpus pattern scan...
-    python -X utf8 "%~dp0..\Qatena\scratch\gutenberg\corpus_scan.py" --corpus-dir "%~dp0corpus" --staging-dir "%~dp0_corpus_staging"
+    python -X utf8 "%~dp0..\Qatena\scratch\matrix\corpus_scan.py" --corpus-dir "%~dp0corpus" --staging-dir "%~dp0_corpus_staging"
     if errorlevel 1 (
         echo [checkpoint] FATAL: corpus scan failed -- aborting commit.
         exit /b 1
